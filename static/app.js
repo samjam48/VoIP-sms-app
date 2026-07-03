@@ -482,7 +482,11 @@ async function handleReplySave(event) {
 // --- Contact add/edit modal ---
 
 function openContactModal(contact, prefillNumber) {
-  $("contact-modal-title").textContent = contact ? "Edit contact" : "Save contact";
+  $("contact-modal-title").textContent = contact
+    ? "Edit contact"
+    : prefillNumber
+      ? "Save contact"
+      : "Add contact";
   $("contact-id").value = contact ? contact.id : "";
   $("contact-name").value = contact ? contact.name : "";
   $("contact-number").value = contact ? contact.number : (prefillNumber || "");
@@ -580,6 +584,7 @@ async function init() {
 
   $("new-message-btn").addEventListener("click", openNewMessageModal);
   $("new-message-form").addEventListener("submit", handleNewMessageSend);
+  $("add-contact-btn").addEventListener("click", () => openContactModal(null, null));
 
   $("chat-log-reply").addEventListener("click", () => openReplyModal(activeThreadNumber));
   $("reply-form").addEventListener("submit", handleReplySave);
