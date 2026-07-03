@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AA SMS</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <h1 class="app-title">AA SMS</h1>
+      <div id="profile-switcher" class="profile-switcher" role="tablist" aria-label="Active number profile"></div>
+    </div>
+    <div class="topbar-right">
+      <button id="theme-toggle" class="icon-btn" title="Toggle dark mode" aria-label="Toggle dark mode">◐</button>
+    </div>
+  </header>
+
+  <main class="messenger">
+    <!-- Sidebar: conversations + contacts -->
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <input id="thread-search" type="search" placeholder="Search contacts &amp; numbers…" autocomplete="off">
+        <button id="new-message-btn" class="btn btn-primary btn-block">+ New message</button>
+      </div>
+      <ul id="thread-list" class="thread-list"></ul>
+      <div id="thread-empty" class="empty-state hidden">No conversations or contacts yet.<br>Start one with "New message".</div>
+    </aside>
+
+    <!-- Chat area -->
+    <section class="chat" id="chat">
+      <div id="chat-placeholder" class="chat-placeholder">
+        <div class="placeholder-inner">
+          <div class="placeholder-icon">💬</div>
+          <p>Select a conversation, or start a new one.</p>
+        </div>
+      </div>
+
+      <div id="chat-view" class="chat-view hidden">
+        <header class="chat-header">
+          <div class="chat-header-info">
+            <span id="chat-title" class="chat-title"></span>
+            <span id="chat-subtitle" class="chat-subtitle"></span>
+          </div>
+          <div class="chat-header-actions">
+            <button id="chat-save-contact" class="btn btn-secondary btn-small hidden">Save contact</button>
+            <button id="chat-edit-contact" class="btn btn-ghost btn-small hidden">Edit</button>
+            <button id="chat-log-reply" class="btn btn-ghost btn-small">Log reply</button>
+          </div>
+        </header>
+
+        <div id="chat-messages" class="chat-messages"></div>
+
+        <form id="composer" class="composer">
+          <textarea id="composer-message" rows="1" placeholder="Type a message…" required></textarea>
+          <div class="composer-side">
+            <button type="submit" id="composer-send" class="btn btn-primary">Send</button>
+            <div class="char-counter" id="composer-counter">0 · 1 part</div>
+          </div>
+        </form>
+        <div id="composer-feedback" class="feedback feedback-error hidden" role="status"></div>
+      </div>
+    </section>
+  </main>
+
+  <datalist id="contact-datalist"></datalist>
+
+  <!-- New message modal -->
+  <dialog id="new-message-modal" class="modal">
+    <form id="new-message-form" method="dialog">
+      <h2>New message</h2>
+      <p class="modal-hint" id="new-message-hint"></p>
+      <label for="new-message-to">To</label>
+      <input id="new-message-to" list="contact-datalist" required placeholder="Name or number, e.g. +447700900999" autocomplete="off">
+      <label for="new-message-text">Message</label>
+      <textarea id="new-message-text" rows="3" required placeholder="Type your message…"></textarea>
+      <div class="char-counter" id="new-message-counter">0 · 1 part</div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="new-message-send">Send</button>
+      </div>
+      <div id="new-message-error" class="feedback feedback-error hidden"></div>
+    </form>
+  </dialog>
+
+  <!-- Log reply modal -->
+  <dialog id="reply-modal" class="modal">
+    <form id="reply-form" method="dialog">
+      <h2>Log a received reply</h2>
+      <label for="reply-from">From</label>
+      <input id="reply-from" list="contact-datalist" required placeholder="Name or number" autocomplete="off">
+      <label for="reply-profile">Received on profile</label>
+      <select id="reply-profile"></select>
+      <label for="reply-message">Message</label>
+      <textarea id="reply-message" rows="3" required placeholder="What did they say?"></textarea>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="reply-save-btn">Log reply</button>
+      </div>
+      <div id="reply-form-error" class="feedback feedback-error hidden"></div>
+    </form>
+  </dialog>
+
+  <!-- Add / edit contact modal -->
+  <dialog id="contact-modal" class="modal">
+    <form id="contact-form" method="dialog">
+      <h2 id="contact-modal-title">Add contact</h2>
+      <input type="hidden" id="contact-id">
+      <label for="contact-name">Name</label>
+      <input id="contact-name" required placeholder="Dave from work">
+      <label for="contact-number">Number</label>
+      <input id="contact-number" required placeholder="+447700900999">
+      <label for="contact-profile">Profile</label>
+      <select id="contact-profile"></select>
+      <label for="contact-notes">Notes</label>
+      <textarea id="contact-notes" rows="2" placeholder="Optional"></textarea>
+      <div class="modal-actions">
+        <button type="button" id="contact-delete-btn" class="btn btn-danger hidden">Delete</button>
+        <span class="modal-actions-spacer"></span>
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="contact-save-btn">Save</button>
+      </div>
+      <div id="contact-form-error" class="feedback feedback-error hidden"></div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
