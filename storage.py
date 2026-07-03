@@ -2,12 +2,16 @@
 
 import json
 import os
+import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 CONTACTS_PATH = os.path.join(DATA_DIR, "contacts.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.jsonl")
+EMAIL_SYNC_PATH = os.path.join(DATA_DIR, "email_sync.json")
+
+DEDUP_WINDOW = timedelta(hours=24)
 
 
 def _ensure_data_dir():
@@ -56,8 +60,7 @@ def append_history(entry):
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def load_history(number=None, limit=None, profile_id=None):
-    """Return history entries, newest first."""
+def _read_history_lines():
     if not os.path.exists(HISTORY_PATH):
         return []
     entries = []
@@ -70,6 +73,19 @@ def load_history(number=None, limit=None, profile_id=None):
                 entries.append(json.loads(line))
             except json.JSONDecodeError:
                 continue
+    return entries
+
+
+def _write_history_lines(entries):
+    _ensure_data_dir()
+    with open(HISTORY_PATH, "w", encoding="utf-8") as f:
+        for entry in entries:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def load_history(number=None, limit=None, profile_id=None):
+    """Return history entries, newest first."""
+    entries = _read_history_lines()
     if profile_id:
         entries = [e for e in entries if e.get("profile_id") == profile_id]
     if number:
@@ -81,3 +97,276 @@ def load_history(number=None, limit=None, profile_id=None):
     if limit:
         entries = entries[:limit]
     return entries
+
+
+def history_has_email_message_id(message_id):
+    if not message_id:
+        return False
+    return any(e.get("email_message_id") == message_id for e in _read_history_lines())
+
+
+def normalize_message(text):
+    """Normalize SMS text for duplicate comparison."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.strip() for line in text.split("\n")]
+    normalized = "\n".join(lines).strip()
+    return re.sub(r" +", " ", normalized)
+
+
+def messages_match(left, right):
+    """Return True when two messages are likely the same SMS."""
+    left_norm = normalize_message(left)
+    right_norm = normalize_message(right)
+    if not left_norm or not right_norm:
+        return False
+    if left_norm == right_norm:
+        return True
+    if len(left_norm) >= 20 and len(right_norm) >= 20:
+        if left_norm in right_norm or right_norm in left_norm:
+            return True
+    return False
+
+
+def _parse_timestamp(iso_value):
+    if not iso_value:
+        return None
+    try:
+        return datetime.fromisoformat(iso_value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def within_day(left_time, right_time):
+    """True when two timestamps are within 24 hours of each other."""
+    return abs(left_time - right_time) <= DEDUP_WINDOW
+
+
+def _thread_peer(entry):
+    if entry.get("direction") == "outbound":
+        return entry.get("to")
+    return entry.get("from")
+
+
+def _entry_keep_score(entry):
+    """Higher score = prefer keeping this duplicate."""
+    direction = entry.get("direction")
+    status = entry.get("status")
+    if direction == "inbound":
+        return {"received-email": 3, "received-manual": 2}.get(status, 1)
+    return {"sent": 3, "sent-email": 2, "dry-run": 1}.get(status, 0)
+
+
+def find_duplicate_inbound(profile_id, sender, message, received_at_iso):
+    """Return an existing inbound entry that likely matches the same SMS."""
+    received_at = _parse_timestamp(received_at_iso)
+    if received_at is None:
+        return None
+
+    for entry in reversed(_read_history_lines()):
+        if entry.get("direction") != "inbound":
+            continue
+        if entry.get("profile_id") != profile_id:
+            continue
+        if entry.get("from") != sender:
+            continue
+        entry_time = _parse_timestamp(entry.get("timestamp"))
+        if entry_time is None or not within_day(entry_time, received_at):
+            continue
+        if messages_match(entry.get("message"), message):
+            return entry
+    return None
+
+
+def find_duplicate_outbound(profile_id, destination, message, timestamp_iso):
+    """Return an existing outbound entry that likely matches the same SMS."""
+    timestamp = _parse_timestamp(timestamp_iso)
+    if timestamp is None:
+        return None
+
+    for entry in reversed(_read_history_lines()):
+        if entry.get("direction") != "outbound":
+            continue
+        if entry.get("profile_id") != profile_id:
+            continue
+        if entry.get("to") != destination:
+            continue
+        entry_time = _parse_timestamp(entry.get("timestamp"))
+        if entry_time is None or not within_day(entry_time, timestamp):
+            continue
+        if messages_match(entry.get("message"), message):
+            return entry
+    return None
+
+
+def find_outbound_for_delivery_report(profile_id, destination, message, report_time_iso):
+    """Find the outbound history entry that matches a delivery report."""
+    report_time = _parse_timestamp(report_time_iso)
+    if report_time is None:
+        return None
+
+    candidates = []
+    for entry in _read_history_lines():
+        if entry.get("direction") != "outbound":
+            continue
+        if entry.get("profile_id") != profile_id:
+            continue
+        if entry.get("to") != destination:
+            continue
+        if not messages_match(entry.get("message"), message):
+            continue
+        if entry.get("status") not in ("sent", "dry-run", "sent-email"):
+            continue
+        sent_at = _parse_timestamp(entry.get("timestamp"))
+        if sent_at is None:
+            continue
+        if sent_at > report_time:
+            continue
+        if report_time - sent_at > timedelta(days=7):
+            continue
+        candidates.append((report_time - sent_at, entry))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
+
+
+def find_duplicate_outbound_email(profile_id, destination, message, report_time_iso):
+    """Backward-compatible alias for outbound duplicate detection."""
+    return find_duplicate_outbound(profile_id, destination, message, report_time_iso)
+
+
+def merge_delivery_fields(entry, parsed, message_id):
+    """Merge delivery-report fields onto an existing outbound entry."""
+    updates = {
+        "delivery_status": parsed["delivery_status"],
+        "delivery_code": parsed.get("delivery_code"),
+        "delivery_description": parsed.get("delivery_description"),
+        "delivery_report_at": parsed.get("report_time"),
+        "delivery_report_message_id": message_id,
+    }
+    return update_history_entry(entry["id"], updates)
+
+
+def dedupe_history():
+    """Remove duplicate history entries, keeping the best source per message."""
+    entries = _read_history_lines()
+    kept = []
+    removed = 0
+
+    for entry in entries:
+        entry_time = _parse_timestamp(entry.get("timestamp"))
+        duplicate_index = None
+        for index, existing in enumerate(kept):
+            if entry.get("profile_id") != existing.get("profile_id"):
+                continue
+            if entry.get("direction") != existing.get("direction"):
+                continue
+            if _thread_peer(entry) != _thread_peer(existing):
+                continue
+            existing_time = _parse_timestamp(existing.get("timestamp"))
+            if entry_time is None or existing_time is None:
+                continue
+            if not within_day(entry_time, existing_time):
+                continue
+            if not messages_match(entry.get("message"), existing.get("message")):
+                continue
+            duplicate_index = index
+            break
+
+        if duplicate_index is None:
+            kept.append(entry)
+            continue
+
+        removed += 1
+        existing = kept[duplicate_index]
+        winner, loser = (
+            (entry, existing)
+            if _entry_keep_score(entry) > _entry_keep_score(existing)
+            else (existing, entry)
+        )
+        for field in (
+            "delivery_status", "delivery_code", "delivery_description",
+            "delivery_report_at", "delivery_report_message_id", "email_message_id",
+        ):
+            if loser.get(field) and not winner.get(field):
+                winner[field] = loser[field]
+        kept[duplicate_index] = winner
+
+    if removed:
+        _write_history_lines(kept)
+    return removed
+
+
+def update_history_entry(entry_id, updates):
+    """Update a history entry in place. Returns the updated entry or None."""
+    entries = _read_history_lines()
+    for index, entry in enumerate(entries):
+        if entry.get("id") != entry_id:
+            continue
+        entries[index] = {**entry, **updates}
+        _write_history_lines(entries)
+        return entries[index]
+    return None
+
+
+# --- Email sync state ---
+
+def load_email_sync():
+    if not os.path.exists(EMAIL_SYNC_PATH):
+        return {}
+    with open(EMAIL_SYNC_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_email_sync(state):
+    _ensure_data_dir()
+    with open(EMAIL_SYNC_PATH, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2, ensure_ascii=False)
+
+
+def get_profile_email_sync(profile_id):
+    state = load_email_sync()
+    profile_state = state.get(profile_id, {})
+    return {
+        "backfill_complete": bool(profile_state.get("backfill_complete")),
+        "last_uid": int(profile_state.get("last_uid") or 0),
+        "folder_uids": dict(profile_state.get("folder_uids") or {}),
+        "processed_message_ids": list(profile_state.get("processed_message_ids") or []),
+    }
+
+
+def update_profile_email_sync(profile_id, **updates):
+    state = load_email_sync()
+    profile_state = state.get(profile_id, {})
+    profile_state.update(updates)
+    state[profile_id] = profile_state
+    save_email_sync(state)
+    return profile_state
+
+
+def mark_email_message_processed(profile_id, message_id, uid, folder=None):
+    """Record a processed Message-ID and advance the UID watermark."""
+    if not message_id and not uid:
+        return
+    profile_state = get_profile_email_sync(profile_id)
+    processed = set(profile_state["processed_message_ids"])
+    if message_id:
+        processed.add(message_id)
+    profile_state["processed_message_ids"] = sorted(processed)[-5000:]
+    if uid:
+        folder_key = folder or "_default"
+        folder_uids = dict(profile_state.get("folder_uids") or {})
+        if uid > int(folder_uids.get(folder_key) or 0):
+            folder_uids[folder_key] = uid
+        profile_state["folder_uids"] = folder_uids
+        if uid > profile_state["last_uid"]:
+            profile_state["last_uid"] = uid
+    update_profile_email_sync(profile_id, **profile_state)
+
+
+def reset_profile_email_sync(profile_id):
+    """Clear sync state so a full backfill can run again."""
+    state = load_email_sync()
+    state.pop(profile_id, None)
+    save_email_sync(state)

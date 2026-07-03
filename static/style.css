@@ -133,6 +133,24 @@ body {
   cursor: pointer;
 }
 
+.icon-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.icon-btn.spinning {
+  animation: icon-spin 0.8s linear infinite;
+}
+
+@keyframes icon-spin {
+  to { transform: rotate(360deg); }
+}
+
+.topbar-right {
+  display: flex;
+  gap: 0.4rem;
+}
+
 /* --- Messenger layout --- */
 
 .messenger {
@@ -389,7 +407,8 @@ body {
   align-items: center;
 }
 
-.bubble-meta .sent-tick {
+.bubble-meta .sent-tick,
+.bubble-meta .delivered-tick {
   color: var(--accent);
   font-weight: 700;
 }

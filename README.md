@@ -28,8 +28,9 @@ All configuration lives in `.env` (see `.env.example` for a documented template)
   Add as many as you like; the app discovers them at startup.
 - **`AA_DRY_RUN=true`** — fake sends without calling the real API (no charges),
   useful for trying the app out.
-- **Email polling (optional)** — if A&A forwards inbound SMS to a mailbox, the
-  `IMAP_*` / `EMAIL_*` settings let the app poll it and auto-log replies.
+- **Email polling (optional)** — each profile's `AA_PROFILE_N_SRR` Gmail inbox is
+  polled for inbound SMS and delivery reports from `sms@aa.net.uk`. See
+  `docs/EMAIL_SRR_PLAN.md` and `.env.example`.
 
 ## Data
 

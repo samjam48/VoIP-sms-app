@@ -136,6 +136,7 @@ async function setActiveProfile(profileId) {
   renderProfileSwitcher();
   closeChat();
   await refreshData();
+  scheduleAutoRefresh();
 }
 
 window.setActiveProfile = setActiveProfile;
@@ -170,11 +171,19 @@ async function refreshData() {
 function buildThreads() {
   const byNumber = new Map();
 
-  // History entries → conversations (newest-first input; keep first seen as last message).
+  // History is newest-first; keep the entry with the latest timestamp per number.
   history.forEach((entry) => {
     const number = entry.direction === "outbound" ? entry.to : entry.from;
-    if (!byNumber.has(number)) {
+    const existing = byNumber.get(number);
+    if (!existing) {
       byNumber.set(number, { number, lastEntry: entry, contact: null });
+      return;
+    }
+    if (
+      !existing.lastEntry ||
+      entry.timestamp > existing.lastEntry.timestamp
+    ) {
+      existing.lastEntry = entry;
     }
   });
 
@@ -261,16 +270,20 @@ function openThread(number) {
   $("chat-placeholder").classList.add("hidden");
   $("chat-view").classList.remove("hidden");
   $("composer-message").focus();
+  scheduleAutoRefresh();
 }
 
 function closeChat() {
   $("chat-view").classList.add("hidden");
   $("chat-placeholder").classList.remove("hidden");
+  scheduleAutoRefresh();
 }
 
 function renderChat() {
   const contact = contactForNumber(activeThreadNumber);
   const profile = activeProfile();
+  const container = $("chat-messages");
+  const stickToBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
 
   $("chat-title").textContent = contact ? contact.name : activeThreadNumber;
   $("chat-subtitle").textContent = contact
@@ -279,13 +292,11 @@ function renderChat() {
   $("chat-save-contact").classList.toggle("hidden", !!contact);
   $("chat-edit-contact").classList.toggle("hidden", !contact);
 
-  const container = $("chat-messages");
   container.innerHTML = "";
 
   const entries = history
     .filter((e) => (e.direction === "outbound" ? e.to : e.from) === activeThreadNumber)
-    .slice()
-    .reverse(); // history is newest-first; chat reads oldest-first
+    .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 
   if (entries.length === 0) {
     container.innerHTML =
@@ -309,13 +320,18 @@ function renderChat() {
     row.className = `bubble-row ${entry.direction}${failed ? " failed" : ""}`;
 
     const metaParts = [escapeHtml(formatTime(entry.timestamp))];
-    if (entry.direction === "outbound" && entry.status === "sent") {
-      metaParts.push('<span class="sent-tick" aria-label="sent">✓</span>');
+    if (entry.direction === "outbound" && (entry.status === "sent" || entry.status === "sent-email")) {
+      if (entry.delivery_status === "delivered") {
+        metaParts.push('<span class="delivered-tick" aria-label="delivered">✓✓</span>');
+      } else {
+        metaParts.push('<span class="sent-tick" aria-label="sent">✓</span>');
+      }
     }
     if (entry.status === "dry-run") metaParts.push(escapeHtml("dry run"));
     if (failed) metaParts.push(escapeHtml("failed"));
     if (entry.status === "received-manual") metaParts.push(escapeHtml("logged manually"));
     if (entry.status === "received-email") metaParts.push(escapeHtml("via email"));
+    if (entry.status === "sent-email") metaParts.push(escapeHtml("via email"));
 
     row.innerHTML = `
       <div class="bubble">${escapeHtml(entry.message)}</div>
@@ -326,7 +342,9 @@ function renderChat() {
     container.appendChild(row);
   });
 
-  container.scrollTop = container.scrollHeight;
+  if (stickToBottom) {
+    container.scrollTop = container.scrollHeight;
+  }
 }
 
 // --- Sending ---
@@ -553,6 +571,52 @@ function initTheme() {
     const current = document.documentElement.getAttribute("data-theme");
     applyTheme(current === "dark" ? "light" : "dark");
   });
+  $("refresh-btn").addEventListener("click", () => {
+    manualRefresh().catch(() => {});
+  });
+}
+
+// --- Auto-refresh (email poller ingests in background) ---
+
+const REFRESH_INTERVAL_IDLE_MS = 120_000;
+const REFRESH_INTERVAL_CHAT_MS = 20_000;
+let refreshTimer = null;
+let manualRefreshInProgress = false;
+
+async function manualRefresh() {
+  if (manualRefreshInProgress) return;
+  const button = $("refresh-btn");
+  manualRefreshInProgress = true;
+  button.disabled = true;
+  button.classList.add("spinning");
+  try {
+    const result = await api("/api/poll-email", { method: "POST" });
+    await refreshData();
+    const count = result.count || 0;
+    button.title = count
+      ? `Found ${count} new message(s)`
+      : "Up to date";
+  } catch (error) {
+    button.title = `Check failed: ${error.message}`;
+  } finally {
+    button.disabled = false;
+    button.classList.remove("spinning");
+    manualRefreshInProgress = false;
+    setTimeout(() => {
+      button.title = "Check for new messages";
+    }, 3000);
+  }
+}
+
+function scheduleAutoRefresh() {
+  if (refreshTimer) clearInterval(refreshTimer);
+  if (!activeProfileId) return;
+  const interval = activeThreadNumber
+    ? REFRESH_INTERVAL_CHAT_MS
+    : REFRESH_INTERVAL_IDLE_MS;
+  refreshTimer = setInterval(() => {
+    refreshData().catch(() => {});
+  }, interval);
 }
 
 // --- Init ---
@@ -566,6 +630,8 @@ async function init() {
     renderProfileSwitcher();
     await refreshData();
   }
+
+  scheduleAutoRefresh();
 
   $("thread-search").addEventListener("input", (event) => {
     searchQuery = event.target.value.trim();

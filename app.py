@@ -48,6 +48,14 @@ def load_profiles():
         srr = os.environ.get(prefix + "SRR", "").strip()
         if srr:
             profile["srr"] = srr
+        imap_password = os.environ.get(prefix + "IMAP_PASSWORD", "").strip()
+        if srr and imap_password:
+            profile["imap"] = {
+                "host": os.environ.get("IMAP_HOST", "imap.gmail.com"),
+                "user": srr,
+                "password": imap_password,
+                "folder": os.environ.get("IMAP_FOLDER", "INBOX"),
+            }
         profiles[profile_id] = profile
 
     if not profiles:
@@ -230,11 +238,18 @@ def api_inbound():
     if not message:
         return jsonify({"error": "message is required"}), 400
 
+    received_at = payload.get("received_at") or storage.utc_now_iso()
+    duplicate = storage.find_duplicate_inbound(
+        profile["id"], sender, message, received_at
+    )
+    if duplicate is not None:
+        return jsonify(duplicate), 200
+
     contact = storage.find_contact_by_number(sender, profile_id=profile["id"])
     entry = {
         "id": storage.new_id(),
         "direction": "inbound",
-        "timestamp": payload.get("received_at") or storage.utc_now_iso(),
+        "timestamp": received_at,
         "profile_id": profile["id"],
         "profile_name": profile["name"],
         "from": sender,
@@ -253,10 +268,13 @@ def api_inbound():
 
 @app.post("/api/poll-email")
 def api_poll_email():
-    logged, error = email_poller.poll_email_once(PROFILES)
+    summary, error = email_poller.poll_email_once(PROFILES)
+    if error and summary["count"] == 0 and not summary["profiles"]:
+        return jsonify({"error": error, **summary}), 502
+    response = dict(summary)
     if error:
-        return jsonify({"error": error, "logged": []}), 502
-    return jsonify({"logged": logged, "count": len(logged)})
+        response["warnings"] = error
+    return jsonify(response)
 
 
 if __name__ == "__main__":

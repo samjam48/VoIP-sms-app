@@ -6,6 +6,8 @@ Ideas and future work for the AA SMS Mini App. Not committed to any order beyond
 
 ### Email SRR handling via IMAP
 
+**In progress** — see `docs/EMAIL_SRR_PLAN.md` for spec and preferences.
+
 Extend the existing email poller to handle A&A emails from the per-profile `SRR` address (and/or a shared mailbox), so the app can:
 
 - **Outbound:** parse send/delivery report emails and correlate them with logged history entries (confirm what A&A accepted/sent).
