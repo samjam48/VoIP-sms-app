@@ -53,11 +53,11 @@
         <div id="chat-messages" class="chat-messages"></div>
 
         <form id="composer" class="composer">
-          <textarea id="composer-message" rows="1" placeholder="Type a message…" required></textarea>
-          <div class="composer-side">
-            <button type="submit" id="composer-send" class="btn btn-primary">Send</button>
-            <div class="char-counter" id="composer-counter">0 · 1 part</div>
+          <div class="composer-field">
+            <textarea id="composer-message" rows="1" placeholder="Type a message…" required></textarea>
+            <div class="char-counter composer-counter" id="composer-counter">0 · 1 part</div>
           </div>
+          <button type="submit" id="composer-send" class="btn btn-primary">Send</button>
         </form>
         <div id="composer-feedback" class="feedback feedback-error hidden" role="status"></div>
       </div>
@@ -94,6 +94,9 @@
       <select id="reply-profile"></select>
       <label for="reply-message">Message</label>
       <textarea id="reply-message" rows="3" required placeholder="What did they say?"></textarea>
+      <label for="reply-received-at">Received at <span class="label-optional">(optional)</span></label>
+      <input id="reply-received-at" type="datetime-local" step="60">
+      <p class="modal-hint">Leave blank to use the current time.</p>
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" data-close-modal>Cancel</button>
         <button type="submit" class="btn btn-primary" id="reply-save-btn">Log reply</button>

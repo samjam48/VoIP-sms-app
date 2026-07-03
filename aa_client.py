@@ -32,15 +32,18 @@ def send_sms(profile, destination, message):
         return "dry-run", "OK: dry-run (not sent)"
 
     try:
+        data = {
+            "username": profile["username"],
+            "password": profile["password"],
+            "da": destination,
+            "ud": message,
+            "oa": profile["number"],
+        }
+        if profile.get("srr"):
+            data["srr"] = profile["srr"]
         response = requests.post(
             SMS_GATEWAY_URL,
-            data={
-                "username": profile["username"],
-                "password": profile["password"],
-                "da": destination,
-                "ud": message,
-                "oa": profile["number"],
-            },
+            data=data,
             timeout=30,
         )
     except requests.RequestException as exc:

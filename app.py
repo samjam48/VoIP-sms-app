@@ -13,6 +13,7 @@ import storage
 load_dotenv()
 
 app = Flask(__name__)
+app.config["TEMPLATES_AUTO_RELOAD"] = True
 
 
 def load_profiles():
@@ -37,13 +38,17 @@ def load_profiles():
                 + ", ".join(prefix + k for k in missing)
             )
         profile_id = f"profile_{n}"
-        profiles[profile_id] = {
+        profile = {
             "id": profile_id,
             "name": os.environ[prefix + "NAME"],
             "number": os.environ[prefix + "NUMBER"],
             "username": os.environ[prefix + "USERNAME"],
             "password": os.environ[prefix + "PASSWORD"],
         }
+        srr = os.environ.get(prefix + "SRR", "").strip()
+        if srr:
+            profile["srr"] = srr
+        profiles[profile_id] = profile
 
     if not profiles:
         raise SystemExit(

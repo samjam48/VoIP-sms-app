@@ -83,6 +83,13 @@ function formatDay(iso) {
   });
 }
 
+function datetimeLocalToUtcIso(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
 // --- SMS length info (GSM-7 vs UCS-2 parts) ---
 
 const GSM7_CHARS =
@@ -301,15 +308,18 @@ function renderChat() {
     const failed = entry.status === "failed";
     row.className = `bubble-row ${entry.direction}${failed ? " failed" : ""}`;
 
-    const metaBits = [formatTime(entry.timestamp)];
-    if (entry.status === "dry-run") metaBits.push("dry run");
-    if (failed) metaBits.push("failed");
-    if (entry.status === "received-manual") metaBits.push("logged manually");
-    if (entry.status === "received-email") metaBits.push("via email");
+    const metaParts = [escapeHtml(formatTime(entry.timestamp))];
+    if (entry.direction === "outbound" && entry.status === "sent") {
+      metaParts.push('<span class="sent-tick" aria-label="sent">✓</span>');
+    }
+    if (entry.status === "dry-run") metaParts.push(escapeHtml("dry run"));
+    if (failed) metaParts.push(escapeHtml("failed"));
+    if (entry.status === "received-manual") metaParts.push(escapeHtml("logged manually"));
+    if (entry.status === "received-email") metaParts.push(escapeHtml("via email"));
 
     row.innerHTML = `
       <div class="bubble">${escapeHtml(entry.message)}</div>
-      <div class="bubble-meta">${metaBits.map(escapeHtml).join(" · ")}</div>
+      <div class="bubble-meta">${metaParts.join(" · ")}</div>
       ${failed && entry.aa_response
         ? `<div class="bubble-meta">${escapeHtml(entry.aa_response)}</div>`
         : ""}`;
@@ -436,6 +446,7 @@ function populateProfileSelect(selectEl, selectedId) {
 function openReplyModal(prefillNumber) {
   $("reply-from").value = prefillNumber || "";
   $("reply-message").value = "";
+  $("reply-received-at").value = "";
   populateProfileSelect($("reply-profile"), activeProfileId);
   $("reply-form-error").classList.add("hidden");
   $("reply-modal").showModal();
@@ -444,14 +455,17 @@ function openReplyModal(prefillNumber) {
 async function handleReplySave(event) {
   event.preventDefault();
   const from = resolveRecipient($("reply-from").value);
+  const payload = {
+    from,
+    profile_id: $("reply-profile").value,
+    message: $("reply-message").value,
+  };
+  const receivedAt = datetimeLocalToUtcIso($("reply-received-at").value);
+  if (receivedAt) payload.received_at = receivedAt;
   try {
     const entry = await api("/api/inbound", {
       method: "POST",
-      body: JSON.stringify({
-        from,
-        profile_id: $("reply-profile").value,
-        message: $("reply-message").value,
-      }),
+      body: JSON.stringify(payload),
     });
     $("reply-modal").close();
     if (entry.profile_id === activeProfileId) {
