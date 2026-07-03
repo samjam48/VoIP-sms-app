@@ -9,9 +9,11 @@
 let profiles = [];
 let contacts = [];        // contacts for the active profile only
 let history = [];         // history entries for the active profile only
+let archivedNumbers = new Set();
 let activeProfileId = null;
 let activeThreadNumber = null;
 let searchQuery = "";
+let scrollChatToBottom = false;
 
 // --- Helpers ---
 
@@ -157,10 +159,12 @@ function renderProfileSwitcher() {
 // --- Data loading (scoped to active profile) ---
 
 async function refreshData() {
-  [contacts, history] = await Promise.all([
+  [contacts, history, archivedNumbers] = await Promise.all([
     api(`/api/contacts?profile_id=${encodeURIComponent(activeProfileId)}`),
     api(`/api/history?profile_id=${encodeURIComponent(activeProfileId)}&limit=2000`),
+    api(`/api/archived?profile_id=${encodeURIComponent(activeProfileId)}`),
   ]);
+  archivedNumbers = new Set(archivedNumbers);
   renderContactDatalist();
   renderThreads();
   if (activeThreadNumber) renderChat();
@@ -194,7 +198,7 @@ function buildThreads() {
     else byNumber.set(contact.number, { number: contact.number, lastEntry: null, contact });
   });
 
-  let threads = [...byNumber.values()];
+  let threads = [...byNumber.values()].filter((t) => !archivedNumbers.has(t.number));
 
   if (searchQuery) {
     const q = searchQuery.toLowerCase();
@@ -265,6 +269,7 @@ function renderThreads() {
 
 function openThread(number) {
   activeThreadNumber = number;
+  scrollChatToBottom = true;
   renderThreads();
   renderChat();
   $("chat-placeholder").classList.add("hidden");
@@ -342,8 +347,11 @@ function renderChat() {
     container.appendChild(row);
   });
 
-  if (stickToBottom) {
-    container.scrollTop = container.scrollHeight;
+  if (scrollChatToBottom || stickToBottom) {
+    scrollChatToBottom = false;
+    requestAnimationFrame(() => {
+      container.scrollTop = container.scrollHeight;
+    });
   }
 }
 
@@ -370,6 +378,7 @@ async function handleComposerSend(event) {
     await sendMessage(activeThreadNumber, message);
     $("composer-message").value = "";
     $("composer-message").dispatchEvent(new Event("input"));
+    scrollChatToBottom = true;
     await refreshData();
   } catch (error) {
     const feedback = $("composer-feedback");
@@ -555,6 +564,27 @@ async function handleContactDelete() {
   await refreshData();
 }
 
+async function handleArchiveChat() {
+  if (!activeThreadNumber) return;
+  const contact = contactForNumber(activeThreadNumber);
+  const label = contact ? contact.name : activeThreadNumber;
+  const prompt = contact
+    ? `Archive conversation with "${label}"? It will be hidden from your sidebar. New messages will bring it back.`
+    : `Archive conversation with ${label}? It will be hidden from your sidebar. New messages will bring it back.`;
+  if (!confirm(prompt)) return;
+
+  await api("/api/archive", {
+    method: "POST",
+    body: JSON.stringify({
+      profile_id: activeProfileId,
+      number: activeThreadNumber,
+    }),
+  });
+  activeThreadNumber = null;
+  closeChat();
+  await refreshData();
+}
+
 // --- Theme ---
 
 function applyTheme(theme) {
@@ -659,6 +689,11 @@ async function init() {
     openContactModal(null, activeThreadNumber));
   $("chat-edit-contact").addEventListener("click", () =>
     openContactModal(contactForNumber(activeThreadNumber), null));
+  $("chat-archive").addEventListener("click", () => {
+    handleArchiveChat().catch((error) => {
+      alert(`Archive failed: ${error.message}`);
+    });
+  });
   $("contact-form").addEventListener("submit", handleContactSave);
   $("contact-delete-btn").addEventListener("click", handleContactDelete);
 

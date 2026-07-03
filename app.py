@@ -220,6 +220,33 @@ def api_history():
     )
 
 
+@app.post("/api/archive")
+def api_archive_thread():
+    payload = request.get_json(silent=True) or {}
+    profile_id = payload.get("profile_id")
+    number = aa_client.normalise_number(payload.get("number"))
+
+    if profile_id not in PROFILES:
+        return jsonify({"error": f"unknown profile_id '{profile_id}'"}), 400
+    if not number:
+        return jsonify({"error": "number is required"}), 400
+
+    record = storage.archive_thread(profile_id, number)
+    if record is None:
+        return jsonify({"error": "thread already archived"}), 409
+    return jsonify(record), 201
+
+
+@app.get("/api/archived")
+def api_archived_list():
+    profile_id = request.args.get("profile_id")
+    if not profile_id:
+        return jsonify({"error": "profile_id is required"}), 400
+    if profile_id not in PROFILES:
+        return jsonify({"error": f"unknown profile_id '{profile_id}'"}), 400
+    return jsonify(sorted(storage.get_archived_numbers(profile_id)))
+
+
 # --- Inbound (manual log) ---
 
 @app.post("/api/inbound")

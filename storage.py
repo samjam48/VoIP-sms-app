@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 CONTACTS_PATH = os.path.join(DATA_DIR, "contacts.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.jsonl")
+ARCHIVED_PATH = os.path.join(DATA_DIR, "archived.json")
 EMAIL_SYNC_PATH = os.path.join(DATA_DIR, "email_sync.json")
 
 DEDUP_WINDOW = timedelta(hours=24)
@@ -58,6 +59,10 @@ def append_history(entry):
     _ensure_data_dir()
     with open(HISTORY_PATH, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    profile_id = entry.get("profile_id")
+    peer = _thread_peer(entry)
+    if profile_id and peer and is_thread_archived(profile_id, peer):
+        unarchive_thread(profile_id, peer)
 
 
 def _read_history_lines():
@@ -83,11 +88,18 @@ def _write_history_lines(entries):
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def load_history(number=None, limit=None, profile_id=None):
+def load_history(number=None, limit=None, profile_id=None, include_archived=False):
     """Return history entries, newest first."""
     entries = _read_history_lines()
     if profile_id:
         entries = [e for e in entries if e.get("profile_id") == profile_id]
+        if not include_archived:
+            archived = get_archived_numbers(profile_id)
+            if archived:
+                entries = [
+                    e for e in entries
+                    if _thread_peer(e) not in archived
+                ]
     if number:
         entries = [
             e for e in entries
@@ -308,6 +320,60 @@ def update_history_entry(entry_id, updates):
         _write_history_lines(entries)
         return entries[index]
     return None
+
+
+# --- Archived threads ---
+
+def load_archived():
+    if not os.path.exists(ARCHIVED_PATH):
+        return []
+    with open(ARCHIVED_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_archived(archived):
+    _ensure_data_dir()
+    with open(ARCHIVED_PATH, "w", encoding="utf-8") as f:
+        json.dump(archived, f, indent=2, ensure_ascii=False)
+
+
+def get_archived_numbers(profile_id):
+    return {
+        item["number"]
+        for item in load_archived()
+        if item.get("profile_id") == profile_id and item.get("number")
+    }
+
+
+def is_thread_archived(profile_id, number):
+    return number in get_archived_numbers(profile_id)
+
+
+def archive_thread(profile_id, number):
+    if is_thread_archived(profile_id, number):
+        return None
+    record = {
+        "id": new_id(),
+        "profile_id": profile_id,
+        "number": number,
+        "archived_at": utc_now_iso(),
+    }
+    archived = load_archived()
+    archived.append(record)
+    save_archived(archived)
+    return record
+
+
+def unarchive_thread(profile_id, number):
+    archived = load_archived()
+    remaining = [
+        item for item in archived
+        if not (item.get("profile_id") == profile_id and item.get("number") == number)
+    ]
+    if len(remaining) == len(archived):
+        return False
+    save_archived(remaining)
+    return True
 
 
 # --- Email sync state ---
