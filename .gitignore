@@ -4,6 +4,9 @@
 # Local data
 data/
 
+# Service logs
+logs/
+
 # Python
 venv/
 __pycache__/

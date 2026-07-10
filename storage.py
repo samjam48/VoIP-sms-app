@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -17,6 +18,34 @@ DEDUP_WINDOW = timedelta(hours=24)
 
 def _ensure_data_dir():
     os.makedirs(DATA_DIR, exist_ok=True)
+
+
+def _atomic_write_json(path, data):
+    _ensure_data_dir()
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _atomic_write_text(path, content):
+    _ensure_data_dir()
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def new_id():
@@ -37,9 +66,7 @@ def load_contacts():
 
 
 def save_contacts(contacts):
-    _ensure_data_dir()
-    with open(CONTACTS_PATH, "w", encoding="utf-8") as f:
-        json.dump(contacts, f, indent=2, ensure_ascii=False)
+    _atomic_write_json(CONTACTS_PATH, contacts)
 
 
 def find_contact_by_number(number, profile_id=None):
@@ -82,10 +109,10 @@ def _read_history_lines():
 
 
 def _write_history_lines(entries):
-    _ensure_data_dir()
-    with open(HISTORY_PATH, "w", encoding="utf-8") as f:
-        for entry in entries:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    content = "".join(
+        json.dumps(entry, ensure_ascii=False) + "\n" for entry in entries
+    )
+    _atomic_write_text(HISTORY_PATH, content)
 
 
 def load_history(number=None, limit=None, profile_id=None, include_archived=False):
@@ -332,9 +359,7 @@ def load_archived():
 
 
 def save_archived(archived):
-    _ensure_data_dir()
-    with open(ARCHIVED_PATH, "w", encoding="utf-8") as f:
-        json.dump(archived, f, indent=2, ensure_ascii=False)
+    _atomic_write_json(ARCHIVED_PATH, archived)
 
 
 def get_archived_numbers(profile_id):
@@ -386,9 +411,7 @@ def load_email_sync():
 
 
 def save_email_sync(state):
-    _ensure_data_dir()
-    with open(EMAIL_SYNC_PATH, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2, ensure_ascii=False)
+    _atomic_write_json(EMAIL_SYNC_PATH, state)
 
 
 def get_profile_email_sync(profile_id):

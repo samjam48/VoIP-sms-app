@@ -14,11 +14,56 @@ cp .env.example .env   # then edit .env with your A&A credentials
 
 ## Run
 
+### Dev mode (manual)
+
 ```bash
 ./venv/bin/python app.py
 ```
 
 Open http://127.0.0.1:5050 in your browser.
+
+### Service mode (always-on background)
+
+To keep the app running after you close the terminal — including email polling when
+the browser is closed — install it as a macOS launchd service:
+
+```bash
+./scripts/install-launchd.sh
+```
+
+This installs two jobs:
+
+- **App service** (`com.samjam.aa-sms`) — starts on login, restarts on crash
+- **Weekly backup** (`com.samjam.aa-sms-backup`) — Sundays at 03:00
+
+Verify the service is up:
+
+```bash
+curl http://127.0.0.1:5050/healthz
+```
+
+View logs:
+
+```bash
+tail -f logs/app.log
+```
+
+**Stop the service** (e.g. to run manually in dev mode):
+
+```bash
+launchctl bootout gui/$(id -u)/com.samjam.aa-sms
+```
+
+**Uninstall both launchd jobs:**
+
+```bash
+launchctl bootout gui/$(id -u)/com.samjam.aa-sms
+launchctl bootout gui/$(id -u)/com.samjam.aa-sms-backup
+rm ~/Library/LaunchAgents/com.samjam.aa-sms.plist
+rm ~/Library/LaunchAgents/com.samjam.aa-sms-backup.plist
+```
+
+The app binds to `127.0.0.1` only — it is not exposed to the internet.
 
 ## Configuration
 
@@ -36,8 +81,32 @@ All configuration lives in `.env` (see `.env.example` for a documented template)
 
 - `data/contacts.json` — contact list.
 - `data/history.jsonl` — append-only log of all sent and logged-received messages.
+- `data/archived.json` — archived thread state.
+- `data/email_sync.json` — IMAP sync watermarks.
 
-Both are plain files, gitignored, created automatically.
+All are plain files, gitignored, created automatically. JSON writes use atomic
+replace (temp file + rename) to reduce corruption risk on crash.
+
+### Backups
+
+Weekly backups are stored at `data/backups/YYYY-MM-DD/` (last 8 kept).
+Run a backup manually:
+
+```bash
+./scripts/backup-data.sh
+```
+
+Override retention: `KEEP_BACKUPS=12 ./scripts/backup-data.sh`
+
+### Restore from backup
+
+1. Stop the service: `launchctl bootout gui/$(id -u)/com.samjam.aa-sms`
+2. Replace `data/` contents with a backup folder, e.g.:
+   ```bash
+   rm -rf data/contacts.json data/history.jsonl data/archived.json data/email_sync.json
+   cp data/backups/2026-07-06/* data/
+   ```
+3. Restart: `launchctl kickstart -k gui/$(id -u)/com.samjam.aa-sms`
 
 ## Notes
 
