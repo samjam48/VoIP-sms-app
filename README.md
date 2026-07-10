@@ -84,6 +84,11 @@ All configuration lives in `.env` (see `.env.example` for a documented template)
 - **Email polling (optional)** — each profile's `AA_PROFILE_N_SRR` Gmail inbox is
   polled for inbound SMS and delivery reports from `sms@aa.net.uk`. See
   `docs/EMAIL_SRR_PLAN.md` and `.env.example`.
+  - **Background poll** (`EMAIL_POLL_ENABLED=true`) — recommended for service
+    mode so inbound mail is ingested while the browser is closed.
+  - **UI auto-refresh** only reloads contacts/history from disk; it does **not**
+    check IMAP. Use the ↻ button (or enable background poll) to fetch new email.
+  - Interval: `EMAIL_POLL_INTERVAL_SECONDS` (default 120).
 
 ## Data
 

@@ -307,5 +307,8 @@ def api_poll_email():
 if __name__ == "__main__":
     # Guard against Flask's debug reloader starting the poller twice.
     if not app.debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        removed = storage.dedupe_history()
+        if removed:
+            print(f"[storage] removed {removed} duplicate history entr{'y' if removed == 1 else 'ies'}")
         email_poller.start_background_polling(PROFILES)
     app.run(host="127.0.0.1", port=5050, debug=False)

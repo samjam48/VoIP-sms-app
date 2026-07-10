@@ -34,6 +34,17 @@ def _ensure_data_dir():
     os.makedirs(DATA_DIR, exist_ok=True)
 
 
+def _load_json_file(path, default):
+    """Load JSON from path, or return default if missing/corrupt."""
+    if not os.path.exists(path):
+        return default
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError) as exc:
+        print(f"[storage] failed to load {path}: {exc} — using empty default")
+        return default
+
 
 def _atomic_write_json(path, data):
     _ensure_data_dir()
@@ -75,10 +86,7 @@ def utc_now_iso():
 
 @_with_lock
 def load_contacts():
-    if not os.path.exists(CONTACTS_PATH):
-        return []
-    with open(CONTACTS_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return _load_json_file(CONTACTS_PATH, [])
 
 
 @_with_lock
@@ -122,7 +130,8 @@ def _read_history_lines():
                 continue
             try:
                 entries.append(json.loads(line))
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
+                print(f"[storage] skipping corrupt history line: {exc}")
                 continue
     return entries
 
@@ -381,10 +390,7 @@ def update_history_entry(entry_id, updates):
 
 @_with_lock
 def load_archived():
-    if not os.path.exists(ARCHIVED_PATH):
-        return []
-    with open(ARCHIVED_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return _load_json_file(ARCHIVED_PATH, [])
 
 
 @_with_lock
@@ -439,10 +445,7 @@ def unarchive_thread(profile_id, number):
 
 @_with_lock
 def load_email_sync():
-    if not os.path.exists(EMAIL_SYNC_PATH):
-        return {}
-    with open(EMAIL_SYNC_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return _load_json_file(EMAIL_SYNC_PATH, {})
 
 
 @_with_lock

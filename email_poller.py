@@ -15,6 +15,24 @@ import storage
 
 AA_SENDER = aa_email.AA_SENDER
 
+# Skips that are done forever — mark processed, advance UID, mark seen.
+_PERMANENT_SKIP_REASONS = frozenset({
+    "already processed",
+    "not from AA",
+    "duplicate inbound",
+    "recipient mismatch",
+    "originator mismatch",
+})
+
+# Parse / classify failures — leave watermark alone so the next poll retries.
+_RETRYABLE_SKIP_REASONS = frozenset({
+    "unparsed inbound",
+    "unparsed outbound report",
+    "unrecognised AA email",
+})
+
+_poll_lock = threading.Lock()
+
 
 def _imap_global_config():
     folder_setting = os.environ.get("IMAP_FOLDER", "INBOX")
@@ -283,6 +301,7 @@ def poll_profile_once(profile):
                 return result
 
             folder_high_uid = int((profile_state.get("folder_uids") or {}).get(folder) or 0)
+            retryable_uids = []
 
             for uid in uids:
                 msg = _fetch_message(conn, uid)
@@ -291,28 +310,49 @@ def poll_profile_once(profile):
 
                 processed, reason = _process_message(profile, msg, uid)
                 message_id = (msg.get("Message-ID") or "").strip()
-                storage.mark_email_message_processed(
-                    profile["id"], message_id, uid, folder=folder
-                )
-                _mark_seen(conn, uid)
-                folder_high_uid = max(folder_high_uid, uid)
 
-                if processed is None:
-                    result["skipped"] += 1
-                    skip_reasons[reason or "unknown"] += 1
+                if processed is not None:
+                    storage.mark_email_message_processed(
+                        profile["id"], message_id, uid, folder=folder
+                    )
+                    _mark_seen(conn, uid)
+                    folder_high_uid = max(folder_high_uid, uid)
+                    if processed["type"] == "inbound":
+                        result["inbound"].append(processed["entry"])
+                    elif processed["type"] == "outbound_logged":
+                        result["outbound_logged"].append(processed["entry"])
+                    else:
+                        result["outbound_updated"].append(processed["entry"])
                     continue
-                if processed["type"] == "inbound":
-                    result["inbound"].append(processed["entry"])
-                elif processed["type"] == "outbound_logged":
-                    result["outbound_logged"].append(processed["entry"])
+
+                result["skipped"] += 1
+                skip_reasons[reason or "unknown"] += 1
+
+                if reason in _PERMANENT_SKIP_REASONS:
+                    storage.mark_email_message_processed(
+                        profile["id"], message_id, uid, folder=folder
+                    )
+                    _mark_seen(conn, uid)
+                    folder_high_uid = max(folder_high_uid, uid)
                 else:
-                    result["outbound_updated"].append(processed["entry"])
+                    # Retryable (or unknown) — do not advance past this UID.
+                    retryable_uids.append(uid)
+                    if reason in _RETRYABLE_SKIP_REASONS or reason:
+                        print(
+                            f"[email-poller] {profile['id']} uid={uid} "
+                            f"deferred ({reason}) — will retry"
+                        )
+
+            if retryable_uids:
+                # Keep the watermark below the oldest deferred message so
+                # UID last_uid+1:* still includes it on the next poll.
+                folder_high_uid = min(folder_high_uid, min(retryable_uids) - 1)
 
             if backfill and not uids:
                 folder_high_uid = max(folder_high_uid, _mailbox_uid_high_water(conn))
 
             folder_uids = dict(storage.get_profile_email_sync(profile["id"]).get("folder_uids") or {})
-            folder_uids[folder] = folder_high_uid
+            folder_uids[folder] = max(0, folder_high_uid)
             storage.update_profile_email_sync(profile["id"], folder_uids=folder_uids)
 
         if backfill:
@@ -330,7 +370,16 @@ def poll_profile_once(profile):
 
 
 def poll_email_once(profiles):
-    """Poll all configured profile mailboxes once."""
+    """Poll all configured profile mailboxes once.
+
+    Serialized so the background thread and POST /api/poll-email cannot overlap.
+    """
+    with _poll_lock:
+        return _poll_email_once_unlocked(profiles)
+
+
+def _poll_email_once_unlocked(profiles):
+    """Poll all configured profile mailboxes once (caller holds _poll_lock)."""
     configured = [p for p in profiles.values() if p.get("imap")]
     if not configured:
         return {
