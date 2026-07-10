@@ -9,4 +9,9 @@ if [[ ! -x "$ROOT/venv/bin/python" ]]; then
   exit 1
 fi
 
+if [[ ! -f "$ROOT/.env" ]]; then
+  echo ".env not found at $ROOT/.env — copy .env.example and add your A&A credentials" >&2
+  exit 1
+fi
+
 exec "$ROOT/venv/bin/python" "$ROOT/app.py"

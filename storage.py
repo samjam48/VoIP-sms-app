@@ -4,8 +4,10 @@ import json
 import os
 import re
 import tempfile
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 CONTACTS_PATH = os.path.join(DATA_DIR, "contacts.json")
@@ -15,9 +17,22 @@ EMAIL_SYNC_PATH = os.path.join(DATA_DIR, "email_sync.json")
 
 DEDUP_WINDOW = timedelta(hours=24)
 
+# Serialise all disk I/O so Flask request threads and the email poller
+# cannot interleave appends with full-file rewrites.
+_lock = threading.RLock()
+
+
+def _with_lock(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _lock:
+            return fn(*args, **kwargs)
+    return wrapper
+
 
 def _ensure_data_dir():
     os.makedirs(DATA_DIR, exist_ok=True)
+
 
 
 def _atomic_write_json(path, data):
@@ -58,6 +73,7 @@ def utc_now_iso():
 
 # --- Contacts ---
 
+@_with_lock
 def load_contacts():
     if not os.path.exists(CONTACTS_PATH):
         return []
@@ -65,10 +81,12 @@ def load_contacts():
         return json.load(f)
 
 
+@_with_lock
 def save_contacts(contacts):
     _atomic_write_json(CONTACTS_PATH, contacts)
 
 
+@_with_lock
 def find_contact_by_number(number, profile_id=None):
     """Find a contact by number, optionally scoped to one profile."""
     for contact in load_contacts():
@@ -82,6 +100,7 @@ def find_contact_by_number(number, profile_id=None):
 
 # --- History ---
 
+@_with_lock
 def append_history(entry):
     _ensure_data_dir()
     with open(HISTORY_PATH, "a", encoding="utf-8") as f:
@@ -115,6 +134,7 @@ def _write_history_lines(entries):
     _atomic_write_text(HISTORY_PATH, content)
 
 
+@_with_lock
 def load_history(number=None, limit=None, profile_id=None, include_archived=False):
     """Return history entries, newest first."""
     entries = _read_history_lines()
@@ -138,6 +158,7 @@ def load_history(number=None, limit=None, profile_id=None, include_archived=Fals
     return entries
 
 
+@_with_lock
 def history_has_email_message_id(message_id):
     if not message_id:
         return False
@@ -195,6 +216,7 @@ def _entry_keep_score(entry):
     return {"sent": 3, "sent-email": 2, "dry-run": 1}.get(status, 0)
 
 
+@_with_lock
 def find_duplicate_inbound(profile_id, sender, message, received_at_iso):
     """Return an existing inbound entry that likely matches the same SMS."""
     received_at = _parse_timestamp(received_at_iso)
@@ -216,6 +238,7 @@ def find_duplicate_inbound(profile_id, sender, message, received_at_iso):
     return None
 
 
+@_with_lock
 def find_duplicate_outbound(profile_id, destination, message, timestamp_iso):
     """Return an existing outbound entry that likely matches the same SMS."""
     timestamp = _parse_timestamp(timestamp_iso)
@@ -237,6 +260,7 @@ def find_duplicate_outbound(profile_id, destination, message, timestamp_iso):
     return None
 
 
+@_with_lock
 def find_outbound_for_delivery_report(profile_id, destination, message, report_time_iso):
     """Find the outbound history entry that matches a delivery report."""
     report_time = _parse_timestamp(report_time_iso)
@@ -270,11 +294,13 @@ def find_outbound_for_delivery_report(profile_id, destination, message, report_t
     return candidates[0][1]
 
 
+@_with_lock
 def find_duplicate_outbound_email(profile_id, destination, message, report_time_iso):
     """Backward-compatible alias for outbound duplicate detection."""
     return find_duplicate_outbound(profile_id, destination, message, report_time_iso)
 
 
+@_with_lock
 def merge_delivery_fields(entry, parsed, message_id):
     """Merge delivery-report fields onto an existing outbound entry."""
     updates = {
@@ -287,6 +313,7 @@ def merge_delivery_fields(entry, parsed, message_id):
     return update_history_entry(entry["id"], updates)
 
 
+@_with_lock
 def dedupe_history():
     """Remove duplicate history entries, keeping the best source per message."""
     entries = _read_history_lines()
@@ -337,6 +364,7 @@ def dedupe_history():
     return removed
 
 
+@_with_lock
 def update_history_entry(entry_id, updates):
     """Update a history entry in place. Returns the updated entry or None."""
     entries = _read_history_lines()
@@ -351,6 +379,7 @@ def update_history_entry(entry_id, updates):
 
 # --- Archived threads ---
 
+@_with_lock
 def load_archived():
     if not os.path.exists(ARCHIVED_PATH):
         return []
@@ -358,10 +387,12 @@ def load_archived():
         return json.load(f)
 
 
+@_with_lock
 def save_archived(archived):
     _atomic_write_json(ARCHIVED_PATH, archived)
 
 
+@_with_lock
 def get_archived_numbers(profile_id):
     return {
         item["number"]
@@ -370,10 +401,12 @@ def get_archived_numbers(profile_id):
     }
 
 
+@_with_lock
 def is_thread_archived(profile_id, number):
     return number in get_archived_numbers(profile_id)
 
 
+@_with_lock
 def archive_thread(profile_id, number):
     if is_thread_archived(profile_id, number):
         return None
@@ -389,6 +422,7 @@ def archive_thread(profile_id, number):
     return record
 
 
+@_with_lock
 def unarchive_thread(profile_id, number):
     archived = load_archived()
     remaining = [
@@ -403,6 +437,7 @@ def unarchive_thread(profile_id, number):
 
 # --- Email sync state ---
 
+@_with_lock
 def load_email_sync():
     if not os.path.exists(EMAIL_SYNC_PATH):
         return {}
@@ -410,10 +445,12 @@ def load_email_sync():
         return json.load(f)
 
 
+@_with_lock
 def save_email_sync(state):
     _atomic_write_json(EMAIL_SYNC_PATH, state)
 
 
+@_with_lock
 def get_profile_email_sync(profile_id):
     state = load_email_sync()
     profile_state = state.get(profile_id, {})
@@ -425,6 +462,7 @@ def get_profile_email_sync(profile_id):
     }
 
 
+@_with_lock
 def update_profile_email_sync(profile_id, **updates):
     state = load_email_sync()
     profile_state = state.get(profile_id, {})
@@ -434,6 +472,7 @@ def update_profile_email_sync(profile_id, **updates):
     return profile_state
 
 
+@_with_lock
 def mark_email_message_processed(profile_id, message_id, uid, folder=None):
     """Record a processed Message-ID and advance the UID watermark."""
     if not message_id and not uid:
@@ -454,6 +493,7 @@ def mark_email_message_processed(profile_id, message_id, uid, folder=None):
     update_profile_email_sync(profile_id, **profile_state)
 
 
+@_with_lock
 def reset_profile_email_sync(profile_id):
     """Clear sync state so a full backfill can run again."""
     state = load_email_sync()

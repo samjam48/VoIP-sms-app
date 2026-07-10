@@ -16,7 +16,11 @@ cp .env.example .env   # then edit .env with your A&A credentials
 
 ### Dev mode (manual)
 
+Both the launchd service and a manual run bind `127.0.0.1:5050`. **Stop the
+service first** if it is installed, or the second process will fail to bind:
+
 ```bash
+launchctl bootout gui/$(id -u)/com.samjam.aa-sms
 ./venv/bin/python app.py
 ```
 
@@ -34,7 +38,11 @@ the browser is closed — install it as a macOS launchd service:
 This installs two jobs:
 
 - **App service** (`com.samjam.aa-sms`) — starts on login, restarts on crash
+  (throttled to at most once per 15s if startup keeps failing)
 - **Weekly backup** (`com.samjam.aa-sms-backup`) — Sundays at 03:00
+
+After editing the plist templates under `launchd/`, re-run
+`./scripts/install-launchd.sh` so `~/Library/LaunchAgents/` picks up the changes.
 
 Verify the service is up:
 
@@ -48,7 +56,7 @@ View logs:
 tail -f logs/app.log
 ```
 
-**Stop the service** (e.g. to run manually in dev mode):
+**Stop the service** (required before running manually in dev mode):
 
 ```bash
 launchctl bootout gui/$(id -u)/com.samjam.aa-sms
@@ -90,6 +98,7 @@ replace (temp file + rename) to reduce corruption risk on crash.
 ### Backups
 
 Weekly backups are stored at `data/backups/YYYY-MM-DD/` (last 8 kept).
+Leftover `*.tmp` files from interrupted writes are skipped (and cleaned up).
 Run a backup manually:
 
 ```bash
@@ -97,6 +106,10 @@ Run a backup manually:
 ```
 
 Override retention: `KEEP_BACKUPS=12 ./scripts/backup-data.sh`
+
+Scheduled backups copy while the app may still be writing — fine for routine
+recovery. For a guaranteed consistent snapshot, stop the service, run the
+backup script, then start the service again.
 
 ### Restore from backup
 

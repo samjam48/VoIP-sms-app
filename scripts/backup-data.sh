@@ -22,9 +22,13 @@ fi
 
 mkdir -p "$DEST"
 
+# Drop leftover temps from interrupted atomic writes (not part of real data).
+find "$DATA_DIR" -maxdepth 1 -type f -name '*.tmp' -delete 2>/dev/null || true
+
 for item in "$DATA_DIR"/*; do
+  [[ -e "$item" ]] || continue
   base="$(basename "$item")"
-  if [[ "$base" == "backups" ]]; then
+  if [[ "$base" == "backups" || "$base" == *.tmp ]]; then
     continue
   fi
   cp -R "$item" "$DEST/"
